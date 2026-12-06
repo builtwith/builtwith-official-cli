@@ -2,13 +2,17 @@
 
 ## Current API endpoints
 
-Uses Domain v26, Lists v13, Relationships v5, and MCP Registry v2 where supported. Existing unversioned registry methods now use v2; explicit v2 aliases remain available. Registry JSON is an array with per-endpoint tools and discovery `Overview` objects.
+Existing unversioned registry methods now use v2; explicit v2 aliases remain available. Registry JSON is an array with per-endpoint tools and discovery `Overview` objects.
 
 Relationships requests return one page (up to 1000 records). Pass `next_page` as `PAGE` while `more_results` is true, keeping the lookup domain and IP option unchanged. `OFFSET` and `SKIP` are not supported. Bulk Domain retains its separate `/v23/domain/bulk` routes.
 
-## Domain API v26
+## Lists API
 
-Domain lookups now use API v26. Technology records include numeric `confidence` scores from 0 to 1. Full JSON responses include `Meta.company_reg`, an array of company registration records with string `type` and `number` fields; registration numbers preserve leading zeros. The array is empty when unavailable or metadata is excluded. See the [API reference](https://api.builtwith.com/llms.txt).
+Filter technology lists by `ECOMMERCE_CATEGORY`, `PRIMARY_BUSINESS`, `BUSINESS_MODEL`, `TARGET_CUSTOMER`, and `CUSTOMER_SIZE`. For example, `TECH=Shopify&BUSINESS_MODEL=B2B&META=yes` returns matching Shopify sites with metadata. Pass each `NextOffset` back as `OFFSET` until it equals `END`, including after empty pages.
+
+## Domain API
+
+Domain metadata includes ranked `BusinessModel`, `TargetCustomer`, and `CustomerSize` arrays. Each entry has a `Name` and a `Likelihood` score from 0 to 100. Technology records include numeric `confidence` scores from 0 to 1. Full JSON responses include `Meta.company_reg`, an array of company registration records with string `type` and `number` fields; registration numbers preserve leading zeros. The array is empty when unavailable or metadata is excluded. See the [API reference](https://api.builtwith.com/llms.txt).
 
 > Non-interactive, scriptable CLI for the [BuiltWith API](https://api.builtwith.com) — designed for automation, CI/CD pipelines, and AI agent consumption.
 
@@ -111,17 +115,21 @@ bw change lookup shopify.com,builtwith.com --since "last month"
 ### 📋 Lists
 
 ```bash
-bw lists tech <tech> [--other-techs <names>] [--country <codes>] [--since <date>] [--revenue <filter>] [--spend <filter>] [--offset <n>] [--limit <n>]
+bw lists tech <tech> [--other-techs <names>] [--country <codes>] [--since <date>] [--revenue <filter>] [--spend <filter>] [--offset <token>] [--limit <n>]
 ```
 
 ```bash
 bw lists tech WordPress
-bw lists tech Shopify --limit 50 --offset 100
+bw lists tech Shopify --business-model B2B --meta
+bw lists ecommerce-categories
+bw lists primary-businesses
 bw lists tech Google-Analytics --other-techs Meta-Pixel
 bw lists tech Shopify --revenue "100000|GT" --spend "100|GTE" --country US
 ```
 
-Lists numeric filters use `number|operator`, where operator is `EQ`, `LT`, `LTE`, `GT`, or `GTE`. Supported attribute filters include `--spend`, `--revenue`, `--sku`, `--followers`, `--employees`, `--sitemap`, `--page-rank`, `--bw-rank`, `--tranco`, `--majestic`, `--bws`, `--ecat`, `--aim`, `--aio`, `--air`, and `--aiv`.
+Use `--ecommerce-category`, `--primary-business`, `--business-model`, `--target-customer`, and `--customer-size` for named filters. Pass the exact `NextOffset` token to `--offset`.
+
+Lists numeric filters use `number|operator`, where operator is `EQ`, `LT`, `LTE`, `GT`, or `GTE`. Supported attribute filters include `--spend`, `--revenue`, `--sku`, `--followers`, `--employees`, `--sitemap`, `--page-rank`, `--bw-rank`, `--tranco`, `--majestic`, `--bws`, `--aim`, `--aio`, `--air`, and `--aiv`.
 
 ### 🔗 Relationships
 
@@ -405,9 +413,13 @@ bw domain lookup shopify.com --format csv > shopify-tech.csv
 bw live feed --duration 300 --quiet > feed.ndjson
 
 # Find all sites using a technology (paginated)
-for offset in 0 20 40 60 80; do
-  bw domain lists tech React --offset $offset --limit 20 --quiet
-done | jq -s 'add'
+page=$(bw lists tech React --format json --quiet) || exit 1
+while true; do
+  jq -c '.Results[]' <<< "$page"
+  offset=$(jq -er '.NextOffset' <<< "$page") || exit 1
+  [ "$offset" = END ] && break
+  page=$(bw lists tech React --offset "$offset" --format json --quiet) || exit 1
+done
 
 # CI/CD: fail build if domain check fails
 bw domain lookup mysite.com --key "$BUILTWITH_API_KEY" --quiet || exit 1
@@ -420,7 +432,7 @@ bw domain lookup mysite.com --key "$BUILTWITH_API_KEY" --quiet || exit 1
 ```bash
 # Preview the URL that would be called (key is masked)
 bw domain lookup example.com --key MYKEY --dry-run
-# → https://api.builtwith.com/v26/api.json?KEY=REDACTED&LOOKUP=example.com
+# → https://api.builtwith.com/v27/api.json?KEY=REDACTED&LOOKUP=example.com
 
 # See HTTP response metadata
 bw domain lookup example.com --debug
@@ -473,6 +485,7 @@ If your API key isn't in an env var or `.builtwithrc`, pass it inline:
 | `domain_lookup` | 🌐 Technology stack for a domain (supports `nopii`, `liveonly`, date ranges) |
 | `change_lookup` | 🔄 Technology additions and removals for one or more domains |
 | `lists_tech` | 📋 Domains currently using a technology |
+| `lists_ecommerce_categories`, `lists_primary_businesses` | Public Lists filter IDs and names |
 | `relationships_lookup` | 🔗 Related domains (shared infra, ownership) |
 | `free_lookup` | 🆓 Free-tier category counts for a domain |
 | `company_find` | 🏢 Domains associated with a company name |
